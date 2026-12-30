@@ -198,7 +198,7 @@ export function Setup({ edit = false, finish }) {
         <Row
           icon={LockKeyhole}
           title="Your data"
-          detail="We store your account details, connections, posts and messages. Withdraw consent by deleting your account in Settings."
+          detail="We store your account details, connections, posts and messages. People nearby and anyone you nudge can see your photo, username and bio. Withdraw consent by deleting your account in Settings."
         />
         <button className="link" onClick={() => go('policy')}>
           Read privacy policy
@@ -287,6 +287,9 @@ export function Setup({ edit = false, finish }) {
       <label>
         Bio
         <textarea {...input('bio')} maxLength={180} placeholder="A little about you…" rows={3} />
+        <small>
+          People nearby and anyone you nudge can open your bio. Keep personal contact details private.
+        </small>
       </label>
       <Alert message={error} />
       <button className="primary wide" disabled={busy}>

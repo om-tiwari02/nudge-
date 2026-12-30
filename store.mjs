@@ -23,6 +23,7 @@ export function transaction(fn) {
     throw e
   }
 }
+const firstStorySetup = demo && !get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories'")
 db.exec(`
 PRAGMA foreign_keys=ON;
 PRAGMA secure_delete=ON;
@@ -40,6 +41,12 @@ CREATE TABLE IF NOT EXISTS seen(viewer TEXT REFERENCES users ON DELETE CASCADE, 
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender TEXT REFERENCES users ON DELETE CASCADE,
  receiver TEXT REFERENCES users ON DELETE CASCADE, body TEXT, stamp INTEGER, unread INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY,user TEXT REFERENCES users ON DELETE CASCADE, body TEXT, image BLOB, stamp INTEGER);
+CREATE TABLE IF NOT EXISTS stories(
+  id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+  body TEXT NOT NULL, image BLOB, stamp INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS story_author ON stories(user,stamp);
+CREATE INDEX IF NOT EXISTS story_expiry ON stories(stamp);
 CREATE TABLE IF NOT EXISTS blocks(user TEXT REFERENCES users ON DELETE CASCADE, target TEXT REFERENCES users ON DELETE CASCADE,PRIMARY KEY(user,target));
 CREATE TABLE IF NOT EXISTS reports(user TEXT REFERENCES users ON DELETE CASCADE, target TEXT REFERENCES users ON DELETE CASCADE,reason TEXT,stamp INTEGER,PRIMARY KEY(user,target));
 CREATE INDEX IF NOT EXISTS inbox ON messages(receiver,sender,id);
@@ -47,16 +54,28 @@ CREATE INDEX IF NOT EXISTS friends ON links(receiver,status);
 CREATE INDEX IF NOT EXISTS outbox ON links(sender,created);
 `)
 const people = [
-  ['ananya', 'Ananya Rao'],
-  ['kabir.jpg', 'Kabir Shah'],
-  ['meera', 'Meera Joshi'],
-  ['arjun', 'Arjun Das'],
-  ['ishita', 'Ishita Roy'],
-  ['dev', 'Dev Mehta'],
-  ['riya', 'Riya Anand'],
-  ['sid.reads', 'Siddharth Iyer'],
-  ['tara', 'Tara Singh'],
-  ['yash', 'Yash Jain'],
+  [
+    'ananya',
+    'Ananya Rao',
+    'I sketch people at cafés and always order the same coffee ☕ Tell me your favourite spot.',
+  ],
+  [
+    'kabir.jpg',
+    'Kabir Shah',
+    'Street photography on film. Currently looking for a good place to catch the sunset.',
+  ],
+  [
+    'meera',
+    'Meera Joshi',
+    'Paperback collector 📚 What’s a book you wish you could read for the first time again?',
+  ],
+  ['arjun', 'Arjun Das', 'Weekend hikes, long playlists and chai breaks in between.'],
+  ['ishita', 'Ishita Roy', 'Learning pottery. My first mug turned into a very cute plant pot 🌱'],
+  ['dev', 'Dev Mehta', 'I play cricket on Sundays and make playlists for the walk home.'],
+  ['riya', 'Riya Anand', 'Small gigs and big breakfasts. Always looking for new indie bands.'],
+  ['sid.reads', 'Siddharth Iyer', 'Ask me about the three books I’m reading at once.'],
+  ['tara', 'Tara Singh', 'Love old buildings, handwritten letters and slow train rides.'],
+  ['yash', 'Yash Jain', 'Badminton after work. Happy to trade street food recommendations!'],
   [
     'noor',
     'Noor Khan',
@@ -85,7 +104,10 @@ const people = [
 if (demo)
   people.forEach(([username, name, bio, post], i) => {
     const id = 'sample-' + i
-    if (get('SELECT id FROM users WHERE id=?', id)) return
+    if (get('SELECT id FROM users WHERE id=?', id)) {
+      run("UPDATE users SET bio=? WHERE id=? AND kind='sample' AND COALESCE(bio,'')=''", bio, id)
+      return
+    }
     run(
       "INSERT INTO users(id,email,kind,username,name,bio,avatar) VALUES(?,?,'sample',?,?,?,?)",
       id,
@@ -97,6 +119,16 @@ if (demo)
     )
     if (post) run('INSERT INTO posts VALUES(?,?,?,NULL,?)', uid(), id, post, Date.now() - DAY)
   })
+// A single demo friend has a story. Never renew it on a server restart.
+if (firstStorySetup) {
+  run(
+    'INSERT INTO stories VALUES(?,?,?,NULL,?)',
+    uid(),
+    'sample-12',
+    'First ukulele song down! 🎶 What should I learn next?',
+    Date.now(),
+  )
+}
 export function seed(id) {
   for (const [i, intro] of [
     'Hey! Know any good cafés around here? ☕',
@@ -138,6 +170,21 @@ export const daily = (id) =>
 export const refreshLeft = (u) => 10 - (u.refreshed >= dayStart() ? u.refreshes : 0)
 export const posts = (id) =>
   all('SELECT id,body,stamp,image IS NOT NULL AS image FROM posts WHERE user=? ORDER BY stamp DESC', id)
+export const stories = (id) =>
+  all(
+    'SELECT id,body,stamp,image IS NOT NULL AS image FROM stories WHERE user=? AND stamp>? ORDER BY stamp,rowid',
+    id,
+    Date.now() - DAY,
+  )
+export function storyImage(viewer, id) {
+  const story = get('SELECT user,image FROM stories WHERE id=? AND stamp>?', id, Date.now() - DAY)
+  check(
+    story?.image && member(story.user) && (story.user === viewer || isFriend(viewer, story.user)),
+    'Story unavailable.',
+    403,
+  )
+  return story.image
+}
 export function ageDate(dob) {
   const d = new Date(dob)
   check(
@@ -269,7 +316,7 @@ export function state(u) {
         u.id,
         v.id,
       ).n
-      friends.push({ ...full(v), last, unread })
+      friends.push({ ...full(v), last, unread, stories: stories(v.id) })
     } else if (r.receiver === u.id)
       incoming.push({ ...card(v), intro: r.intro, flagged: r.flagged, created: r.created })
   }
@@ -288,6 +335,7 @@ export function state(u) {
       until: active(u.id)?.until || 0,
       nextChange: nextChange(u.changed),
       posts: posts(u.id),
+      stories: stories(u.id),
     },
     ...discover(u),
     incoming,

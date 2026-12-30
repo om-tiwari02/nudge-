@@ -6,8 +6,20 @@ import { once } from 'node:events'
 
 process.env.DB_FILE = ':memory:'
 process.env.NUDGE_MODE = 'demo'
-const { active, setCell, presence, ageDate, discover, get, run, dayStart, refreshLeft } =
-  await import('../store.mjs')
+const {
+  active,
+  setCell,
+  presence,
+  ageDate,
+  discover,
+  get,
+  run,
+  dayStart,
+  refreshLeft,
+  stories,
+  storyImage,
+  DAY,
+} = await import('../store.mjs')
 const port = 20000 + Math.floor(Math.random() * 20000)
 const origin = 'http://127.0.0.1:' + port
 let server
@@ -125,6 +137,25 @@ test('guest batches, minimal disclosure, one request per pair, reject, report, c
   await call('visible', coords, 400)
   await call('delete')
 })
+test('profile opens only from current discovery or a received request, with no private fields', async () => {
+  const call = client()
+  const { nearby, incoming } = await call('demo')
+  for (const p of [...nearby, ...incoming]) {
+    const preview = await call('preview', { target: p.id })
+    assert.equal(preview.avatar, p.avatar)
+    assert.equal(preview.username, p.username)
+    assert.ok(preview.bio)
+    for (const key of ['name', 'posts', 'email', 'dob', 'last', 'location', 'embedding'])
+      assert.ok(!(key in preview))
+  }
+  await call('preview', { target: 'sample-6' }, 403)
+  await call('refresh')
+  await call('preview', { target: nearby[0].id }, 403)
+  await call('reject', { target: incoming[0].id })
+  await call('preview', { target: incoming[0].id }, 403)
+  await call('block', { target: incoming[1].id })
+  await call('preview', { target: incoming[1].id }, 403)
+})
 test('private posts, chat authorization, unread, real two-account connection, block and deletion', async () => {
   const { call: a, me: alice } = await account('alice')
   const { call: b, me: bob } = await account('bob')
@@ -132,6 +163,10 @@ test('private posts, chat authorization, unread, real two-account connection, bl
   await a('profile', { username: 'alice', name: 'New name', bio: '' })
   await a('profile', { username: 'alice', name: 'Another name', bio: '' }, 400)
   const post = (await a('post', { body: 'For friends', image: photo })).me.posts[0]
+  const story = (await a('story', { body: 'Friends only story', image: photo })).me.stories[0]
+  await a('story', { body: '  ' }, 400)
+  await a('story', { body: 'x'.repeat(281) }, 400)
+  assert.equal(await b.asset('/story/' + story.id), 403)
   await b('friend', { target: alice.id }, 403)
   assert.equal(await b.asset('/image/' + post.id), 403)
   await b('chat', { target: alice.id }, 403)
@@ -143,14 +178,29 @@ test('private posts, chat authorization, unread, real two-account connection, bl
   }
   assert.equal((await a('init')).nearby[0].id, bob.id)
   assert.equal(await a.asset(bob.avatar), 200)
+  assert.equal((await a('preview', { target: bob.id })).bio, bob.bio)
   await a('request', { target: bob.id, body: 'bitch' })
+  await a('preview', { target: bob.id }, 403)
+  assert.equal((await b('preview', { target: alice.id })).bio, '')
   await b('request', { target: alice.id, body: 'second' }, 400)
   assert.equal((await b('init')).incoming[0].flagged, 1)
+  assert.doesNotMatch(JSON.stringify(await b('init')), /Friends only story/)
+  assert.equal(await b.asset('/story/' + story.id), 403)
   await b('accept', { target: alice.id })
   await a('hide')
   await b('hide')
   assert.equal((await b('friend', { target: alice.id })).posts[0].id, post.id)
   assert.equal(await b.asset('/image/' + post.id), 200)
+  assert.equal(await b.asset('/story/' + story.id), 200)
+  assert.equal((await b('init')).friends[0].stories[0].body, 'Friends only story')
+  await b('removeStory', { story: story.id }, 403)
+  const update = await b.events()
+  const added = await a('story', { body: 'Another story' })
+  assert.match(await update(), /data: update/)
+  assert.equal(added.me.stories.length, 2)
+  assert.equal(added.me.posts.length, 1)
+  await a('removeStory', { story: added.me.stories[1].id })
+  assert.equal((await b('init')).friends[0].stories.length, 1)
   const next = await b.events()
   await a('message', { target: bob.id, body: 'hello' })
   assert.match(await next(), /data: update/)
@@ -158,6 +208,10 @@ test('private posts, chat authorization, unread, real two-account connection, bl
   assert.equal((await b('chat', { target: alice.id })).messages.at(-1).body, 'hello')
   assert.equal((await b('init')).friends[0].unread, 0)
   await b('block', { target: alice.id })
+  assert.equal(await b.asset('/story/' + story.id), 403)
+  assert.doesNotMatch(JSON.stringify(await b('init')), /Friends only story/)
+  await a('preview', { target: bob.id }, 403)
+  await b('preview', { target: alice.id }, 403)
   assert.equal(await b.asset('/image/' + post.id), 403)
   assert.equal(await a.asset(bob.avatar), 403)
   await a('chat', { target: bob.id }, 403)
@@ -167,6 +221,21 @@ test('private posts, chat authorization, unread, real two-account connection, bl
   assert.equal((await a('init')).welcome, true)
   assert.equal(await b.asset('/image/' + post.id), 403)
   await b('delete')
+})
+test('story text and media expire at 24 hours even before database cleanup', () => {
+  run("INSERT INTO users(id,email,username) VALUES('writer','writer','writer')")
+  run(
+    "INSERT INTO stories VALUES('moment','writer','temporary',?,?)",
+    Buffer.from('photo'),
+    Date.now() - DAY + 60000,
+  )
+  assert.equal(stories('writer').length, 1)
+  assert.ok(storyImage('writer', 'moment'))
+  run("UPDATE stories SET stamp=? WHERE id='moment'", Date.now() - DAY)
+  assert.deepEqual(stories('writer'), [])
+  assert.throws(() => storyImage('writer', 'moment'), /unavailable/)
+  run("DELETE FROM users WHERE id='writer'")
+  assert.equal(get("SELECT id FROM stories WHERE id='moment'"), undefined)
 })
 test('three distinct reports suspend the reported member and remove visibility', async () => {
   const victim = await account('reported')

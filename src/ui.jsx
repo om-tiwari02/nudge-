@@ -152,7 +152,8 @@ export function Privacy() {
         When visible, your device sends a rounded location to match nearby members. Only the latest cell
         stays in memory until you hide or time runs out. A distance range is the same for everyone. We
         retain profile views for 24 hours to avoid repeats. Your photo and handle appear on cards and
-        nudges. Friends can see your name, bio and life posts.
+        nudges. People viewing your nearby card and people you nudge can also open your bio. Only
+        accepted friends can see your real name, life posts and stories. Stories expire after 24 hours.
       </p>
       <p>
         We store messages, request records, blocks, reports and preferences to deliver chats, limit
@@ -198,7 +199,7 @@ export function Guide() {
       <Row
         icon={LockKeyhole}
         title="One nudge per pair"
-        detail="Send up to 10 a day. Only accepted nudges unlock profiles, posts and chat."
+        detail="Tap a photo to see a bio. Send up to 10 nudges a day. Accepting unlocks real names, posts and chat."
       />
       <Row
         icon={ShieldCheck}

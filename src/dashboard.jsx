@@ -5,7 +5,8 @@ import {
   Users,
   Bell,
   ChevronDown,
-  UserRound,
+  SquarePlus,
+  Grid3X3,
   Settings,
   LogOut,
   Eye,
@@ -54,13 +55,9 @@ import {
   useApp,
 } from './ui'
 import { Setup } from './account'
+import { FriendStories } from './stories'
 
 const Nav = createContext({})
-const tabs = [
-  ['Nearby', Compass],
-  ['Requests', Inbox],
-  ['Friends', Users],
-]
 const starters = [
   'Hey! What’s your go-to coffee order? ☕',
   'Hi! Do you take this route often?',
@@ -107,7 +104,13 @@ function Dashboard() {
     [target, setTarget] = useState(null)
   const [duration, setDuration] = useState(me.duration)
   const unread = friends.filter((p) => p.unread)
-  const friend = friends.find((x) => x.id === target?.id)
+  const [view, setView] = useState(null)
+  const [profileFrom, setProfileFrom] = useState('Nearby')
+  const friend = friends.find((x) => x.id === view)
+  const incomingProfile = incoming.find((x) => x.id === view)
+  const nearbyProfile = data.nearby.find((x) => x.id === view)
+  const visibleProfile = friend || incomingProfile || nearbyProfile
+  const previousScroll = useRef(0)
   const left = Math.max(0, Math.ceil((me.until - now) / 1000))
   function open(type, p) {
     fail('')
@@ -116,9 +119,18 @@ function Dashboard() {
     show(type)
   }
   function go(name, p) {
-    open(null, p)
+    open(null)
+    if (name === 'Profile') {
+      if (page !== 'Profile') setProfileFrom(page)
+      previousScroll.current = window.scrollY
+    }
+    setView(p?.id)
     change(name)
     window.scrollTo(0, 0)
+  }
+  function backFromProfile() {
+    go(profileFrom, profileFrom === 'Chat' ? { id: view } : null)
+    requestAnimationFrame(() => window.scrollTo(0, previousScroll.current))
   }
   function act(action, fields = {}, after, success) {
     return task(async () => {
@@ -187,8 +199,10 @@ function Dashboard() {
     }
   }, [me.until])
   useEffect(() => {
-    if (['Chat', 'Profile'].includes(page) && !friend) go('Friends')
-  }, [friend?.id, page])
+    if (page === 'Chat' && !friend) go('Friends')
+    if (page === 'Profile' && !visibleProfile)
+      go(['Chat', 'Profile'].includes(profileFrom) ? 'Friends' : profileFrom)
+  }, [friend?.id, visibleProfile?.id, page, profileFrom])
   const signup = () => {
     localStorage.setItem('welcome', '1')
     logout()
@@ -197,6 +211,7 @@ function Dashboard() {
     <Nav.Provider
       value={{
         page,
+        backFromProfile,
         drop,
         toggle,
         menu,
@@ -211,92 +226,37 @@ function Dashboard() {
         left,
       }}
     >
-      <header>
-        <div className="wrap bar">
-          <button onClick={() => go('Nearby')} aria-label="Nudge home">
-            <Logo />
-          </button>
-          <nav>
-            {tabs.map(([label, Icon]) => (
-              <button
-                key={label}
-                className={
-                  page === label || (label === 'Friends' && ['Chat', 'Profile'].includes(page))
-                    ? 'active'
-                    : ''
-                }
-                onClick={() => go(label)}
-              >
-                <Icon size={21} />
-                {label}
-                {label === 'Requests' && incoming.length > 0 && (
-                  <span className="count">{incoming.length}</span>
-                )}
-              </button>
-            ))}
-          </nav>
-          <div className="actions">
-            <button className="bell" aria-label="Notifications" onClick={() => open('Notifications')}>
-              <Bell size={22} />
-              {(unread.length > 0 || incoming.length > 0) && <i />}
-            </button>
-            <div className="drop">
-              <button
-                aria-label="Account menu"
-                aria-expanded={drop === 'user'}
-                className="user"
-                onClick={() => toggle('user')}
-              >
-                <Avatar p={me} size={40} />
-                <ChevronDown size={17} />
-              </button>
-              {drop === 'user' && (
-                <div className="popover userPop">
-                  <Identity p={me} />
-                  <button onClick={() => go('My profile')}>
-                    <UserRound />
-                    My profile
-                  </button>
-                  <button onClick={() => go('Settings')}>
-                    <Settings />
-                    Settings
-                  </button>
-                  <button onClick={() => open('How it works')}>
-                    <CircleHelp />
-                    How it works
-                  </button>
-                  <button onClick={signup}>
-                    <LogOut />
-                    {me.guest ? 'Sign up or log in' : 'Sign out'}
-                  </button>
-                </div>
+      <NavigationBar active={page === 'Profile' ? profileFrom : page} unread={unread} signup={signup} />
+      <div className="workspace">
+        <main className={'wrap ' + (page !== 'Nearby' ? 'short' : '')}>
+          {!modal && <Alert message={error} />}
+          {page === 'Nearby' && <Nearby />}
+          {page === 'Requests' && <Requests />}
+          {page === 'Friends' && <Friends />}
+          {page === 'Chat' && friend && <Chat person={friend} key={friend.id} />}
+          {page === 'Profile' && visibleProfile && (
+            <Profile
+              person={visibleProfile}
+              kind={friend ? 'friend' : incomingProfile ? 'incoming' : 'nearby'}
+              key={view}
+            />
+          )}
+          {page === 'My profile' && <Profile person={me} kind="self" />}
+          {page === 'Settings' && <Preferences />}
+          {data.demo && page !== 'Chat' && (
+            <footer>
+              Demo mode <span>·</span>{' '}
+              {me.guest ? (
+                <button onClick={signup}>
+                  Sign up or log in <ArrowRight size={14} />
+                </button>
+              ) : (
+                'Test accounts & simulated verification'
               )}
-            </div>
-          </div>
-        </div>
-      </header>
-      <main className={'wrap ' + (page !== 'Nearby' ? 'short' : '')}>
-        {!modal && <Alert message={error} />}
-        {page === 'Nearby' && <Nearby />}
-        {page === 'Requests' && <Requests />}
-        {page === 'Friends' && <Friends />}
-        {page === 'Chat' && friend && <Chat person={friend} key={friend.id} />}
-        {page === 'Profile' && friend && <Profile person={friend} key={friend.id} />}
-        {page === 'My profile' && <Profile person={me} mine />}
-        {page === 'Settings' && <Preferences />}
-        {data.demo && page !== 'Chat' && (
-          <footer>
-            Demo mode <span>·</span>{' '}
-            {me.guest ? (
-              <button onClick={signup}>
-                Sign up or log in <ArrowRight size={14} />
-              </button>
-            ) : (
-              'Test accounts & simulated verification'
-            )}
-          </footer>
-        )}
-      </main>
+            </footer>
+          )}
+        </main>
+      </div>
       {modal && (
         <Modal title={modal} key={modal} onClose={() => open(null)}>
           {modal === 'Notifications' && (
@@ -308,7 +268,7 @@ function Dashboard() {
                   icon={Inbox}
                   title={'@' + p.username + ' sent you a nudge'}
                   detail={stamp(p.created)}
-                  onClick={() => go('Requests')}
+                  onClick={() => go('Profile', p)}
                 />
               ))}
               {unread.map((p) => (
@@ -331,8 +291,8 @@ function Dashboard() {
               </div>
               <h3>Be visible for {duration} minutes</h3>
               <p>
-                Your device shares a rounded area while you’re visible. Other people only see your photo,
-                username and a distance range. Your area is cleared when you hide.
+                Your device shares a rounded area while you’re visible. People nearby can see your photo,
+                username and distance range, and open your bio. Your area is cleared when you hide.
               </p>
               {data.demo && (
                 <div className="notice">
@@ -380,10 +340,16 @@ function Dashboard() {
           {modal === 'Card preview' && (
             <div className="preview">
               <Card p={me} preview />
-              <p>Only your username, photo and distance range appear nearby.</p>
+              <p className="previewBio">{me.bio || 'No bio yet.'}</p>
+              <p>People nearby can open your bio by tapping your card.</p>
             </div>
           )}
+          {modal === 'Profile photo' && (
+            <img className="expandedPhoto" src={target.avatar} alt={'@' + target.username} />
+          )}
+          {modal === 'Life post' && <PostDetail item={target} />}
           {modal === 'New life post' && <NewPost />}
+          {modal === 'Add story' && <NewPost story />}
           {modal === 'Blocked accounts' && (
             <>
               {!data.blocked.length && <Empty title="No blocked accounts" Icon={ShieldCheck} />}
@@ -419,6 +385,130 @@ function Dashboard() {
 }
 export { Dashboard }
 
+function NavigationBar({ active, unread, signup }) {
+  const {
+    data: { me, incoming },
+  } = useApp()
+  const { go, open } = useContext(Nav)
+  const items = [
+    ['Nearby', Compass],
+    ['Requests', Inbox, incoming.length],
+    ['New post', SquarePlus],
+    ['Friends', Users, unread.length],
+    ['Notifications', Bell, incoming.length + unread.length],
+    ['My profile', null],
+  ]
+  const isActive = (label) => label === active || (active === 'Chat' && label === 'Friends')
+  const notify = (
+    <button className="bell" aria-label="Notifications" onClick={() => open('Notifications')}>
+      <Bell size={23} />
+      {(unread.length > 0 || incoming.length > 0) && <i />}
+    </button>
+  )
+  return (
+    <header className="rail">
+      <button className="brand" onClick={() => go('Nearby')} aria-label="Nudge home">
+        <Logo />
+      </button>
+      <div className="mobileActions">
+        {notify}
+        <IconButton label="Settings" onClick={() => go('Settings')}>
+          <Settings />
+        </IconButton>
+      </div>
+      <nav aria-label="Main">
+        {items.map(([label, Icon, count]) => (
+          <button
+            key={label}
+            aria-label={label}
+            title={label}
+            aria-current={isActive(label) ? 'page' : undefined}
+            className={
+              (isActive(label) ? 'active ' : '') + (label === 'Notifications' ? 'notifyTab' : '')
+            }
+            onClick={() =>
+              label === 'New post'
+                ? open('New life post')
+                : label === 'Notifications'
+                  ? open(label)
+                  : go(label)
+            }
+          >
+            {Icon ? (
+              <Icon size={25} strokeWidth={isActive(label) ? 2.4 : 1.9} />
+            ) : (
+              <Avatar p={me} size={26} />
+            )}
+            <span className="navLabel">{label}</span>
+            {count > 0 && <span className="count">{count}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="railEnd">
+        <button
+          onClick={() => go('Settings')}
+          className={active === 'Settings' ? 'active' : ''}
+          aria-label="Settings"
+          title="Settings"
+        >
+          <Settings />
+          <span className="navLabel">Settings</span>
+        </button>
+        <button
+          onClick={signup}
+          aria-label={me.guest ? 'Sign up or log in' : 'Sign out'}
+          title={me.guest ? 'Sign up or log in' : 'Sign out'}
+        >
+          <LogOut />
+          <span className="navLabel">{me.guest ? 'Sign up or log in' : 'Sign out'}</span>
+        </button>
+      </div>
+    </header>
+  )
+}
+function QuickList({ title, people }) {
+  const { go } = useContext(Nav)
+  const requests = title === 'Requests'
+  if (!people.length) return null
+  return (
+    <section className="quick">
+      <div className="line">
+        <h3>{requests ? 'Nudge requests' : 'Friends'}</h3>
+        <button className="textAction" onClick={() => go(title)}>
+          See all
+        </button>
+      </div>
+      {people.slice(0, 3).map((p) => (
+        <div className="line quickUser" key={p.id}>
+          <button
+            className="profileLink"
+            aria-label={'View @' + p.username}
+            onClick={() => go('Profile', p)}
+          >
+            <Avatar p={p} size={44} />
+            <span>
+              <b>
+                {p.username}
+                <Verified />
+              </b>
+              <small>{requests ? 'Sent you a nudge' : p.last?.body || 'Say hello'}</small>
+            </span>
+          </button>
+          {requests ? (
+            <button className="textAction" onClick={() => go('Profile', p)}>
+              View
+            </button>
+          ) : (
+            <IconButton label={'Chat with ' + p.name} onClick={() => go('Chat', p)}>
+              <MessageCircle size={20} />
+              {!!p.unread && <i />}
+            </IconButton>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
 function Nearby() {
   const { data, now, busy } = useApp()
   const { drop, toggle, menu, open, act, settings, duration, setDuration, left } = useContext(Nav)
@@ -426,151 +516,184 @@ function Nearby() {
   const wait = Math.max(0, Math.ceil((cooldown - now) / 1000))
   return (
     <>
-      <section className={'hero ' + (left ? 'live' : '')}>
-        <div className="tag">
-          {left ? (
-            <>
-              <Radio />
-              Visible now
-            </>
-          ) : (
-            <>
-              <Ghost />
-              Ghost mode
-            </>
-          )}
-        </div>
-        <h1>{left ? 'You’re visible' : 'You’re invisible'}</h1>
-        <p>
-          {left
-            ? 'People nearby can discover your profile.'
-            : 'Go visible to let people nearby discover you.'}
-        </p>
-        <div className="controls">
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              left
-                ? act('hide', {}, null, 'You’re back in ghost mode')
-                : open(me.ghost ? 'Ghost mode lock' : 'Location permission')
-            }
-          >
-            {left ? (
-              <>
-                <EyeOff />
-                Hide me
-              </>
-            ) : (
-              <>
-                <Eye />
-                Go visible
-              </>
-            )}
-          </button>
-          {left ? (
-            <span className="timer">
-              <Clock3 />
-              {time(left)}
-            </span>
-          ) : (
-            <div className="drop">
+      <div className="discover">
+        <aside className="aside">
+          <section className={'hero ' + (left ? 'live' : '')}>
+            <div className="tag">
+              {left ? (
+                <>
+                  <Radio />
+                  Visible now
+                </>
+              ) : (
+                <>
+                  <Ghost />
+                  Ghost mode
+                </>
+              )}
+            </div>
+            <h1>{left ? 'You’re visible' : 'You’re invisible'}</h1>
+            <p>
+              {left
+                ? 'People nearby can discover your profile.'
+                : 'Go visible to let people nearby discover you.'}
+            </p>
+            <div className="controls">
               <button
-                className="timer"
-                aria-label="Visibility duration"
-                aria-expanded={drop === 'time'}
-                onClick={() => toggle('time')}
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  left
+                    ? act('hide', {}, null, 'You’re back in ghost mode')
+                    : open(me.ghost ? 'Ghost mode lock' : 'Location permission')
+                }
               >
-                <Clock3 />
-                {duration} min
-                <ChevronDown size={16} />
+                {left ? (
+                  <>
+                    <EyeOff />
+                    Hide me
+                  </>
+                ) : (
+                  <>
+                    <Eye />
+                    Go visible
+                  </>
+                )}
               </button>
-              {drop === 'time' && (
-                <div className="popover">
-                  {[15, 30, 60].map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => {
-                        setDuration(n)
-                        menu('')
-                      }}
-                    >
-                      {n} min{n === duration && <Check />}
-                    </button>
-                  ))}
+              {left ? (
+                <span className="timer">
+                  <Clock3 />
+                  {time(left)}
+                </span>
+              ) : (
+                <div className="drop">
+                  <button
+                    className="timer"
+                    aria-label="Visibility duration"
+                    aria-expanded={drop === 'time'}
+                    onClick={() => toggle('time')}
+                  >
+                    <Clock3 />
+                    {duration} min
+                    <ChevronDown size={16} />
+                  </button>
+                  {drop === 'time' && (
+                    <div className="popover">
+                      {[15, 30, 60].map((n) => (
+                        <button
+                          key={n}
+                          onClick={() => {
+                            setDuration(n)
+                            menu('')
+                          }}
+                        >
+                          {n} min{n === duration && <Check />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              )}
+            </div>
+          </section>
+          <QuickList title="Requests" people={data.incoming} />
+          <QuickList title="Friends" people={data.friends} />
+          <div className="privacy">
+            <ShieldCheck size={17} />
+            Your exact location stays private.
+            <button onClick={() => open('How it works')}>How it works</button>
+          </div>
+        </aside>
+        <div className="feed">
+          <div className="line sectionTitle">
+            <h2>
+              People nearby <span>{nearby.length}</span>
+            </h2>
+            <div className="refresh">
+              <span>
+                <Wave size={18} />
+                {data.remaining} nudges left
+              </span>
+              <button
+                className="secondary"
+                title={refreshes + ' refreshes left today'}
+                disabled={busy || wait > 0 || refreshes <= 0}
+                onClick={() =>
+                  act(
+                    'refresh',
+                    {},
+                    null,
+                    'Showing a fresh batch · ' + (refreshes - 1) + ' refreshes left',
+                  )
+                }
+              >
+                <RefreshCw size={17} />
+                {!refreshes ? 'Limit reached' : wait ? wait + 's' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+          {nearby.length ? (
+            <div className="cards">
+              {nearby.map((p) => (
+                <Card p={p} key={p.id} />
+              ))}
+            </div>
+          ) : (
+            <div className="panel">
+              <Empty
+                Icon={MapPinOff}
+                title={!me.until && !data.demo ? 'You’re in ghost mode' : 'No new faces nearby'}
+                detail={
+                  !me.until && !data.demo
+                    ? 'Go visible to find people in your area.'
+                    : count + ' people are active in this area. Check again later.'
+                }
+              />
+              <button
+                className="secondary center"
+                onClick={() => {
+                  if (!me.notify && window.Notification?.permission === 'default')
+                    Notification.requestPermission().catch(() => {})
+                  settings({ notify: !me.notify })
+                }}
+              >
+                <Bell size={18} />
+                {me.notify ? 'Nearby alerts on · Turn off' : 'Notify me when someone arrives'}
+              </button>
+              {me.notify && (
+                <p className="center">Alerts work while this app is open and you’re visible.</p>
               )}
             </div>
           )}
         </div>
-      </section>
-      <div className="line sectionTitle">
-        <h2>
-          People nearby <span>{nearby.length}</span>
-        </h2>
-        <div className="refresh">
-          <span>
-            <Wave size={18} />
-            {data.remaining} nudges left
-          </span>
-          <button
-            className="secondary"
-            title={refreshes + ' refreshes left today'}
-            disabled={busy || wait > 0 || refreshes <= 0}
-            onClick={() =>
-              act('refresh', {}, null, 'Showing a fresh batch · ' + (refreshes - 1) + ' refreshes left')
-            }
-          >
-            <RefreshCw size={17} />
-            {!refreshes ? 'Limit reached' : wait ? wait + 's' : 'Refresh'}
-          </button>
-        </div>
-      </div>
-      {nearby.length ? (
-        <div className="cards">
-          {nearby.map((p) => (
-            <Card p={p} key={p.id} />
-          ))}
-        </div>
-      ) : (
-        <div className="panel">
-          <Empty
-            Icon={MapPinOff}
-            title={!me.until && !data.demo ? 'You’re in ghost mode' : 'No new faces nearby'}
-            detail={
-              !me.until && !data.demo
-                ? 'Go visible to find people in your area.'
-                : count + ' people are active in this area. Check again later.'
-            }
-          />
-          <button
-            className="secondary center"
-            onClick={() => {
-              if (!me.notify && window.Notification?.permission === 'default')
-                Notification.requestPermission().catch(() => {})
-              settings({ notify: !me.notify })
-            }}
-          >
-            <Bell size={18} />
-            {me.notify ? 'Nearby alerts on · Turn off' : 'Notify me when someone arrives'}
-          </button>
-          {me.notify && <p className="center">Alerts work while this app is open and you’re visible.</p>}
-        </div>
-      )}
-      <div className="privacy">
-        <ShieldCheck size={18} />
-        Your exact location is never shared.
-        <button onClick={() => open('How it works')}>How it works</button>
       </div>
     </>
   )
 }
 function Card({ p, preview }) {
   const { data } = useApp()
-  const { open } = useContext(Nav)
+  const { open, go } = useContext(Nav)
+  const Tag = preview ? 'div' : 'button'
   return (
     <article className="card">
-      <img className="portrait" alt={'@' + p.username} src={p.avatar} />
+      <Tag
+        className="viewCard"
+        {...(preview
+          ? {}
+          : { onClick: () => go('Profile', p), 'aria-label': 'View @' + p.username + ' profile' })}
+      >
+        <img className="portrait" alt={'@' + p.username} src={p.avatar} />
+        <span className="caption">
+          <span className="handle">
+            <strong>{p.username}</strong>
+            <Verified />
+          </span>
+          <span className="distance">
+            <MapPin size={14} />
+            ~200–250 m
+          </span>
+        </span>
+      </Tag>
       {!preview && (
         <button
           className="more"
@@ -580,24 +703,15 @@ function Card({ p, preview }) {
           <Ellipsis size={19} />
         </button>
       )}
-      <div className="caption">
-        <h3>
-          <span>@{p.username}</span>
-          <Verified />
-        </h3>
-        <div className="distance">
-          <MapPin size={15} />
-          ~200–250 m
-        </div>
-        <button
-          className="nudge"
-          disabled={preview || !data.remaining}
-          onClick={() => open('Send a nudge', p)}
-        >
-          <Wave />
-          {!data.remaining ? 'Daily limit' : 'Send nudge'}
-        </button>
-      </div>
+      <button
+        className="nudge"
+        title={'Nudge @' + p.username}
+        disabled={preview || !data.remaining}
+        onClick={() => open('Send a nudge', p)}
+      >
+        <Wave />
+        {!data.remaining ? 'Daily limit' : 'Send nudge'}
+      </button>
     </article>
   )
 }
@@ -633,7 +747,7 @@ function Compose() {
         </button>
       ))}
       <p className="helper">
-        They’ll see your card even in ghost mode. You can only nudge someone once.
+        They can see your photo, username and bio even in ghost mode. You can only nudge someone once.
       </p>
       <button
         className="primary wide"
@@ -673,12 +787,23 @@ function PageTitle({ title, back, children }) {
     </div>
   )
 }
+function Introduction({ person: p }) {
+  const [revealed, reveal] = useState(false)
+  return p.flagged && !revealed ? (
+    <button className="blur" onClick={() => reveal(true)}>
+      <span aria-hidden="true">{p.intro}</span>
+      <b>Potentially abusive · Tap to reveal</b>
+    </button>
+  ) : (
+    <p>{p.intro}</p>
+  )
+}
 function Requests() {
   const {
     data: { incoming },
   } = useApp()
   const { open, act, go } = useContext(Nav)
-  const [revealed, reveal] = useState({})
+
   return (
     <>
       <PageTitle title="Requests" />
@@ -690,21 +815,20 @@ function Requests() {
       {incoming.map((p) => (
         <div className="panel request" key={p.id}>
           <div className="line">
-            <Identity p={p}>
-              <small>{stamp(p.created)}</small>
-            </Identity>
+            <button
+              className="profileLink"
+              aria-label={'View @' + p.username + ' profile'}
+              onClick={() => go('Profile', p)}
+            >
+              <Identity p={p}>
+                <small>{stamp(p.created)}</small>
+              </Identity>
+            </button>
             <IconButton label="Block or report" onClick={() => open('Safety options', p)}>
               <Ellipsis />
             </IconButton>
           </div>
-          {!!p.flagged && !revealed[p.id] ? (
-            <button className="blur" onClick={() => reveal({ ...revealed, [p.id]: true })}>
-              <span aria-hidden="true">{p.intro}</span>
-              <b>Potentially abusive · Tap to reveal</b>
-            </button>
-          ) : (
-            <p>{p.intro}</p>
-          )}
+          <Introduction person={p} />
           <div className="group">
             <button
               className="primary"
@@ -726,10 +850,16 @@ function Friends() {
   const {
     data: { friends },
   } = useApp()
-  const { go } = useContext(Nav)
+  const { go, open, act } = useContext(Nav)
   return (
     <>
-      <PageTitle title="Friends" />
+      <PageTitle title="Friends">
+        <button className="primary" onClick={() => open('Add story')}>
+          <Plus />
+          Add story
+        </button>
+      </PageTitle>
+      <FriendStories act={act} />
       <div className="panel">
         {!friends.length && (
           <Empty title="No friends yet" detail="Accept a nudge to start chatting." Icon={Users} />
@@ -739,7 +869,7 @@ function Friends() {
             <button aria-label={'View ' + p.name} onClick={() => go('Profile', p)}>
               <Avatar p={p} size={54} />
             </button>
-            <button className="friendText" onClick={() => go('Chat', p)}>
+            <button className="friendText" onClick={() => go('Profile', p)}>
               <b>
                 {p.name}
                 <Verified />
@@ -757,7 +887,7 @@ function Friends() {
   )
 }
 function Chat({ person: p }) {
-  const { busy, fail, sync } = useApp()
+  const { data, busy, fail, sync } = useApp()
   const { go, act, open } = useContext(Nav)
   const [messages, load] = useState([]),
     [body, type] = useState('')
@@ -825,94 +955,210 @@ function Chat({ person: p }) {
   )
 }
 
-function Profile({ person: p, mine = false }) {
-  const { fail } = useApp(),
-    { go, open } = useContext(Nav)
-  const [posts, load] = useState([])
+function Profile({ person: p, kind }) {
+  const { data, busy } = useApp()
+  const { go, open, act, backFromProfile } = useContext(Nav)
+  const mine = kind === 'self',
+    limited = kind === 'nearby' || kind === 'incoming'
+  const [details, load] = useState(null),
+    [problem, setProblem] = useState(''),
+    [attempt, retry] = useState(0)
   useEffect(() => {
-    if (!mine)
-      api('friend', { target: p.id })
-        .then((r) => load(r.posts))
-        .catch((e) => fail(e.message))
-  }, [p.id])
-  const items = mine ? p.posts : posts
+    if (mine) return
+    let stale = false
+    setProblem('')
+    api(limited ? 'preview' : 'friend', { target: p.id })
+      .then((result) => {
+        if (!stale) load(result)
+      })
+      .catch((e) => {
+        if (!stale) {
+          load(null)
+          setProblem(e.message)
+        }
+      })
+    return () => {
+      stale = true
+    }
+  }, [p.id, kind, attempt, data.now])
+  const info = mine ? p : details
+  const items = limited ? [] : info?.posts || []
   return (
-    <>
-      <PageTitle title={mine ? 'My profile' : 'Friend profile'} back={mine ? 'Nearby' : 'Friends'}>
+    <section className="socialProfile">
+      <div className="line profileTop">
+        <IconButton label="Back" onClick={() => (mine ? go('Nearby') : backFromProfile())}>
+          <ArrowLeft />
+        </IconButton>
+        <h2>
+          {p.username}
+          <Verified />
+        </h2>
         <IconButton
           label={mine ? 'Settings' : 'Safety options'}
           onClick={() => (mine ? go('Settings') : open('Safety options', p))}
         >
           {mine ? <Settings /> : <Ellipsis />}
         </IconButton>
-      </PageTitle>
-      <div className="panel profile">
-        <Avatar p={p} size={98} />
-        <h2>
-          {p.name} <Verified />
-        </h2>
-        <small>@{p.username}</small>
-        <p>{p.bio}</p>
-        {mine ? (
-          <div className="group">
-            <button className="primary" onClick={() => open('Edit profile')}>
-              <UserRoundPen />
-              Edit profile
+      </div>
+      {problem ? (
+        <div role="alert">
+          <p>{problem}</p>
+          <button className="secondary" onClick={() => retry(attempt + 1)}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="profileSummary">
+            <button
+              className="profilePicture ring"
+              aria-label={'Enlarge @' + p.username + ' profile photo'}
+              onClick={() => open('Profile photo', p)}
+            >
+              <Avatar p={p} size={160} />
             </button>
-            <button className="secondary" onClick={() => open('Card preview')}>
-              <Eye />
-              Preview
-            </button>
+            <div className="profileAbout">
+              <h1>{limited ? '@' + p.username : p.name}</h1>
+              {kind === 'nearby' && (
+                <span className="distance">
+                  <MapPin size={14} />
+                  ~200–250 m
+                </span>
+              )}
+              {kind === 'incoming' && <small>Sent you a nudge</small>}
+              <p className="profileBio" aria-live="polite">
+                {info ? info.bio || 'No bio yet.' : 'Loading profile…'}
+              </p>
+            </div>
+            <div className="profileActions group">
+              {mine ? (
+                <>
+                  <button className="primary" onClick={() => open('Edit profile')}>
+                    <UserRoundPen />
+                    Edit profile
+                  </button>
+                  <button className="secondary" onClick={() => open('Card preview')}>
+                    <Eye />
+                    Preview
+                  </button>
+                </>
+              ) : kind === 'friend' ? (
+                <button className="primary" onClick={() => go('Chat', p)}>
+                  <MessageCircle />
+                  Message
+                </button>
+              ) : kind === 'nearby' ? (
+                <button
+                  className="primary"
+                  disabled={busy || !info || !data.remaining}
+                  onClick={() => open('Send a nudge', p)}
+                >
+                  <Wave />
+                  {!data.remaining ? 'Daily limit reached' : 'Send nudge'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    className="primary"
+                    disabled={busy || !info}
+                    onClick={() =>
+                      act('accept', { target: p.id }, () => go('Chat', p), 'You’re now friends')
+                    }
+                  >
+                    <Check />
+                    Accept
+                  </button>
+                  <button className="secondary" disabled={busy} onClick={() => open('Reject', p)}>
+                    Reject
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        ) : (
-          <button className="primary" onClick={() => go('Chat', p)}>
-            <MessageCircle />
-            Chat
-          </button>
-        )}
-      </div>
-      <div className="line sectionTitle">
-        <h2>Life posts</h2>
-        {mine && (
-          <button className="secondary" onClick={() => open('New life post')}>
-            <Plus size={16} />
-            New post
-          </button>
-        )}
-      </div>
-      {!items.length && (
-        <Empty Icon={Lock} title="No posts yet" detail="Life posts are only visible to friends." />
-      )}
-      {items.map((item) => (
-        <div key={item.id} className="panel">
-          <div className="line">
-            <small>{stamp(item.stamp)} · Friends only</small>
+          {kind === 'incoming' && (
+            <div className="request profileIntro">
+              <Introduction person={p} />
+            </div>
+          )}
+          <div className="line postHeading">
+            <h3>
+              <Grid3X3 size={19} />
+              Life posts
+            </h3>
             {mine && (
-              <IconButton label="Delete post" onClick={() => open('Delete post', item)}>
-                <Trash2 size={18} />
-              </IconButton>
+              <button className="textAction" onClick={() => open('New life post')}>
+                <Plus size={18} />
+                New post
+              </button>
             )}
           </div>
-          {item.body && <p className="postBody">{item.body}</p>}
-          {!!item.image && <img className="postPic" src={'/image/' + item.id} alt="Life post" />}
-        </div>
-      ))}
+          {limited ? (
+            <Empty
+              Icon={Lock}
+              title="Private posts"
+              detail="Become friends to see life posts and chat."
+            />
+          ) : !info ? (
+            <p>Loading posts…</p>
+          ) : !items.length ? (
+            <Empty Icon={Lock} title="No posts yet" detail="Life posts are only visible to friends." />
+          ) : (
+            <div className="postGrid">
+              {items.map((item) => (
+                <button
+                  className="postTile"
+                  key={item.id}
+                  aria-label={'Open post from ' + stamp(item.stamp)}
+                  onClick={() => open('Life post', { ...item, mine })}
+                >
+                  {item.image ? (
+                    <img src={'/image/' + item.id} alt={item.body || 'Life post'} />
+                  ) : (
+                    <span>{item.body}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+function PostDetail({ item }) {
+  const { open } = useContext(Nav)
+  return (
+    <>
+      <div className="line">
+        <small>{stamp(item.stamp)} · Friends only</small>
+        {item.mine && (
+          <IconButton label="Delete post" onClick={() => open('Delete post', item)}>
+            <Trash2 size={18} />
+          </IconButton>
+        )}
+      </div>
+      {!!item.image && <img className="postPic" src={'/image/' + item.id} alt="Life post" />}
+      {item.body && <p className="postBody">{item.body}</p>}
     </>
   )
 }
-function NewPost() {
+function NewPost({ story = false }) {
   const { busy } = useApp(),
     { act } = useContext(Nav)
   const [body, type] = useState(''),
     [image, select] = useState('')
   return (
     <>
-      <p>Share a moment with accepted friends.</p>
+      <p>
+        {story
+          ? 'Only accepted friends can see this story. It disappears after 24 hours.'
+          : 'Share a moment with accepted friends.'}
+      </p>
       <textarea
         autoFocus
         value={body}
         onChange={(e) => type(e.target.value)}
-        maxLength={700}
+        maxLength={story ? 280 : 700}
         rows={4}
         placeholder="What’s happening?"
       />
@@ -925,9 +1171,16 @@ function NewPost() {
       <button
         className="primary wide"
         disabled={busy || (!body.trim() && !image)}
-        onClick={() => act('post', { body, image }, null, 'Post shared')}
+        onClick={() =>
+          act(
+            story ? 'story' : 'post',
+            { body, image },
+            null,
+            story ? 'Story shared for 24 hours' : 'Post shared',
+          )
+        }
       >
-        Share post
+        {story ? 'Share story' : 'Share post'}
       </button>
     </>
   )

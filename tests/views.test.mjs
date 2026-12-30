@@ -1,23 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { transformSync } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-
-const require = createRequire(import.meta.url)
-require.extensions['.jsx'] = (module, path) => {
-  const result = transformSync(readFileSync(path, 'utf8'), {
-    loader: 'jsx',
-    format: 'cjs',
-    jsx: 'automatic',
-  })
-  module._compile(result.code, path)
-}
-const { Dashboard } = require('../src/dashboard.jsx')
-const { Account } = require('../src/account.jsx')
-const { AppContext } = require('../src/ui.jsx')
+import { Dashboard, Account, AppContext } from './components.mjs'
 function render(component, data) {
   return renderToStaticMarkup(
     React.createElement(
@@ -32,7 +17,10 @@ test('Nearby renders a hidden profile, five cards, two requests and no private b
     demo: true,
     me: { id: 'me', duration: 30, until: 0, avatar: '/p14.webp', guest: true },
     friends: [],
-    incoming: [{}, {}],
+    incoming: [
+      { id: 'a', username: 'noor', avatar: '/p10.webp' },
+      { id: 'b', username: 'rohan', avatar: '/p11.webp' },
+    ],
     nearby: Array.from({ length: 5 }, (_, id) => ({
       id,
       avatar: '/p' + id + '.webp',
@@ -46,6 +34,8 @@ test('Nearby renders a hidden profile, five cards, two requests and no private b
   assert.match(html, /You’re invisible/)
   assert.match(html, /Ghost mode/)
   assert.equal(html.match(/Send nudge/g).length, 5)
+  assert.equal(html.match(/aria-label="View @person\d profile"/g).length, 5)
+  assert.doesNotMatch(html, /Profile shortcuts|profileStrip|storyStrip|Add story/)
   assert.doesNotMatch(html, /secret/)
 })
 test('login and initial setup show the right controls', () => {

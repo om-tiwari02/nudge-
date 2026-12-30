@@ -15,10 +15,12 @@ import {
   ageDate,
   nextChange,
   member,
+  card,
   full,
   relation,
   isFriend,
   posts,
+  storyImage,
   daily,
   shown,
   discover,
@@ -49,12 +51,21 @@ function publish(id) {
 function notifyArea() {
   for (const id of new Set(streams.values())) if (active(id)) publish(id)
 }
+function publishToFriends(id) {
+  const connections = all(
+    "SELECT sender,receiver FROM links WHERE status='friends' AND (sender=? OR receiver=?)",
+    id,
+    id,
+  )
+  for (const link of connections) publish(link.sender === id ? link.receiver : link.sender)
+}
 setInterval(() => {
   for (const [res] of streams) res.write(': ping\n\n')
   for (const map of [codes, challenges, limits])
     for (const [key, v] of map) if (v.expires < Date.now()) map.delete(key)
   run('DELETE FROM sessions WHERE expires<?', Date.now())
   run('DELETE FROM seen WHERE stamp<?', Date.now() - DAY)
+  run('DELETE FROM stories WHERE stamp<=?', Date.now() - DAY)
   run(
     "DELETE FROM users WHERE (kind='guest' OR username IS NULL) AND NOT EXISTS(SELECT 1 FROM sessions WHERE user=users.id)",
   )
@@ -255,7 +266,18 @@ async function action(b, u, session, res, ip) {
     return state(user(id))
   }
   check(u.username, 'Finish setting up your profile.')
-  if (a === 'post') {
+  if (a === 'story') {
+    const body = text(b.body, 280, 0)
+    check(body || b.image, 'Write something or choose a photo.')
+    const img = b.image ? await cleanImage(b.image) : null
+    available(user(id))
+    run('INSERT INTO stories VALUES(?,?,?,?,?)', uid(), id, body, img, Date.now())
+    publishToFriends(id)
+  } else if (a === 'removeStory') {
+    const result = run('DELETE FROM stories WHERE user=? AND id=?', id, text(b.story, 64))
+    check(result.changes, 'Story unavailable.', 403)
+    publishToFriends(id)
+  } else if (a === 'post') {
     const body = text(b.body, 700, 0)
     check(body || b.image, 'Write a post or add a photo.')
     const img = b.image ? await cleanImage(b.image) : null
@@ -294,6 +316,11 @@ async function action(b, u, session, res, ip) {
     check(v && target !== id, 'This profile is no longer available.')
     const k = pair(id, target),
       link = relation(id, target)
+    if (a === 'preview') {
+      const received = link?.status === 'pending' && link.receiver === id
+      check(received || shown(u, v), 'This profile is no longer available.', 403)
+      return { ...card(v), bio: v.bio }
+    }
     if (a === 'request') {
       check(!link && shown(u, v), 'This person is no longer available.')
       const intro = text(b.body, 140)
@@ -415,11 +442,13 @@ const server = createServer(async (req, res) => {
       res.on('close', () => streams.delete(res))
       return
     }
-    if (req.method === 'GET' && /^\/(avatar|image)\/[a-z\d-]+$/.test(path)) {
+    if (req.method === 'GET' && /^\/(avatar|image|story)\/[a-z\d-]+$/.test(path)) {
       available(u)
       const [, type, id] = path.split('/')
       let img
-      if (type === 'avatar') {
+      if (type === 'story') {
+        img = storyImage(u.id, id)
+      } else if (type === 'avatar') {
         const v = member(id),
           l = relation(id, u.id)
         check(
